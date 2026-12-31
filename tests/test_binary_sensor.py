@@ -252,3 +252,26 @@ def test_is_on_invalid_values(mock_coordinator):
     )
     entity_flow = IndygoPoolBinarySensor(mock_coordinator, desc_flow, module_id="mod1")
     assert entity_flow.is_on is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (0, False),
+        (1, True),
+        (2, True),
+        (3, True),
+        ("3", True),
+        (None, None),
+        ("invalid", None),
+        ([], None),
+    ],
+)
+def test_is_on_filtration_speed(mock_coordinator, value, expected):
+    """Variable-speed pumps report the running speed (1-3), not just 1."""
+    mock_coordinator.data.pool_status = {"0": IndygoSensorData(key="0", value=value)}
+    desc = IndygoBinarySensorEntityDescription(
+        key="0", is_pool_status=True, translation_key="filtration"
+    )
+
+    assert IndygoPoolBinarySensor(mock_coordinator, desc).is_on is expected

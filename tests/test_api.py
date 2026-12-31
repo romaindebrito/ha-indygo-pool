@@ -504,8 +504,11 @@ OTHER_PROGRAM = {
 
 
 @pytest.mark.asyncio
-async def test_set_filtration_mode_clears_mode_on_non_filtration():
-    """Test that non-filtration programs have their mode cleared."""
+async def test_set_filtration_mode_keeps_other_programs_unchanged():
+    """Test that other programs are sent back with their own mode.
+
+    Nulling their mode would be written to the cloud and to the module.
+    """
     if aioresponses is None:
         pytest.skip("aioresponses not installed")
 
@@ -529,12 +532,51 @@ async def test_set_filtration_mode_clears_mode_on_non_filtration():
                 TEST_MODULE_ID, FILT_PROGRAM_WITH_ID, 2
             )
 
-            # Verify other program had mode cleared
-            req = m.requests[("PUT", URL(f"{BASE_URL}/api/updatePrograms"))][0]
-            payload = req.kwargs.get("json", {})
-            other = payload["programs"][1]
-            assert other["programCharacteristics"]["mode"] is None
-            assert other["dataChanged"] is True
+            for method, path in (
+                ("PUT", "/api/updatePrograms"),
+                ("POST", f"/api/module/{TEST_POOL_ADDRESS}/programs/ABC"),
+            ):
+                req = m.requests[(method, URL(f"{BASE_URL}{path}"))][0]
+                other = req.kwargs["json"]["programs"][1]
+                assert other == {**OTHER_PROGRAM, "dataChanged": True}
+
+
+@pytest.mark.asyncio
+async def test_set_filtration_mode_module_error():
+    """Test that an ``error`` answer from the module is a failure."""
+    if aioresponses is None:
+        pytest.skip("aioresponses not installed")
+
+    with aioresponses() as m:
+        m.put(f"{BASE_URL}/api/updatePrograms", payload={"status": "ok"})
+        m.post(
+            f"{BASE_URL}/api/module/{TEST_POOL_ADDRESS}/programs/ABC",
+            payload={"error": "module unreachable"},
+        )
+        m.post(f"{BASE_URL}/api/reportModuleDatasSent", payload={"status": "ok"})
+        m.post(f"{BASE_URL}/api/reportProgramsDatasSent", payload={"status": "ok"})
+
+        async with aiohttp.ClientSession() as session:
+            client = _make_client(session)
+            client._pool_address = TEST_POOL_ADDRESS
+            client._device_short_id = "ABC"
+            client._data = IndygoPoolData(pool_id=TEST_POOL_ID)
+            client._data.modules[TEST_MODULE_ID] = IndygoModuleData(
+                id=TEST_MODULE_ID,
+                type="lr-pc",
+                name="Pump",
+                programs=[FILT_PROGRAM],
+                raw_data={"serialNumber": TEST_SERIAL, "typeIsLoraWanV2": True},
+            )
+
+            with pytest.raises(IndygoPoolApiClientError, match="module unreachable"):
+                await client.async_set_filtration_mode(TEST_MODULE_ID, FILT_PROGRAM, 2)
+
+            # Nothing may be reported as sent, nor synchronized
+            sent = [url.path for _, url in m.requests]
+            assert "/api/reportModuleDatasSent" not in sent
+            assert "/api/reportProgramsDatasSent" not in sent
+            assert "/modules/sendDataViaLoRaWAN" not in sent
 
 
 @pytest.mark.asyncio

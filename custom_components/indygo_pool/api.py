@@ -17,7 +17,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import LOGGER, PROGRAM_TYPE_FILTRATION
+from .const import LOGGER
 from .models import IndygoPoolData
 from .parser import IndygoParser
 
@@ -529,15 +529,6 @@ class IndygoPoolApiClient:
             else:
                 prog_copy = copy.deepcopy(prog)
                 prog_copy["dataChanged"] = True
-                prog_type = prog_copy.get("programCharacteristics", {}).get(
-                    "programType"
-                )
-                if prog_type != PROGRAM_TYPE_FILTRATION:
-                    if (
-                        "programCharacteristics" in prog_copy
-                        and "mode" in prog_copy["programCharacteristics"]
-                    ):
-                        prog_copy["programCharacteristics"]["mode"] = None
                 updated_programs.append(prog_copy)
 
         if not program_found:
@@ -562,7 +553,13 @@ class IndygoPoolApiClient:
                 url = (
                     f"/api/module/{self._pool_address}/programs/{self._device_short_id}"
                 )
-                await self._api_post(url, {"programs": updated_programs})
+                answer = await self._api_post(url, {"programs": updated_programs})
+                # A 200 answer carrying ``error`` is a failed write: do not
+                # report the programs as sent.
+                if isinstance(answer, dict) and "error" in answer:
+                    raise IndygoPoolApiClientError(
+                        f"Module rejected the programs: {answer['error']}"
+                    )
 
             # 3. Report data sent
             await self._api_post("/api/reportModuleDatasSent", {"module": module_id})
